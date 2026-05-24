@@ -1,0 +1,28 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Inventory {
+  id          Int      @id @default(autoincrement())
+  productId   Int      @unique @map("product_id")
+  productName String   @default("") @map("product_name") @db.VarChar(200)
+  quantity    Int      @default(0)
+  reserved    Int      @default(0)
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("inventory")
+}
+
+model ProcessedMessage {
+  id          Int      @id @default(autoincrement())
+  eventId     String   @unique @map("event_id") @db.VarChar(100)
+  eventType   String   @map("event_type") @db.VarChar(100)
+  processedAt DateTime @default(now()) @map("processed_at")
+
+  @@map("processed_messages")
+}

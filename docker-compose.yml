@@ -1,0 +1,230 @@
+version: '3.8'
+
+services:
+  # ── Databases ──────────────────────────────────────────────────────────────
+  users-db:
+    image: postgres:15-alpine
+    platform: linux/amd64
+    environment:
+      POSTGRES_DB: users_db
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres123
+    volumes:
+      - users_db_data:/var/lib/postgresql/data
+    networks: [ms-net]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d users_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  products-db:
+    image: postgres:15-alpine
+    platform: linux/amd64
+    environment:
+      POSTGRES_DB: products_db
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres123
+    volumes:
+      - products_db_data:/var/lib/postgresql/data
+    networks: [ms-net]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d products_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  orders-db:
+    image: postgres:15-alpine
+    platform: linux/amd64
+    environment:
+      POSTGRES_DB: orders_db
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres123
+    volumes:
+      - orders_db_data:/var/lib/postgresql/data
+    networks: [ms-net]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d orders_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  inventory-db:
+    image: postgres:15-alpine
+    platform: linux/amd64
+    environment:
+      POSTGRES_DB: inventory_db
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres123
+    volumes:
+      - inventory_db_data:/var/lib/postgresql/data
+    networks: [ms-net]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d inventory_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # ── Message Broker ─────────────────────────────────────────────────────────
+  rabbitmq:
+    image: rabbitmq:3.12-management-alpine
+    platform: linux/amd64
+    ports:
+      - "5672:5672"
+      - "15672:15672"   # Management UI: localhost:15672 (guest/guest)
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    networks: [ms-net]
+    healthcheck:
+      test: rabbitmq-diagnostics -q ping
+      interval: 10s
+      timeout: 10s
+      retries: 10
+
+  # ── Microservices ──────────────────────────────────────────────────────────
+  user-service:
+    build: ./user-service
+    platform: linux/amd64
+    container_name: user-service
+    ports:
+      - "8001:8000"
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres123@users-db:5432/users_db
+      JWT_SECRET: "ms-ecom-secret-2024-change-in-prod"
+      JWT_ALGORITHM: HS256
+      JWT_EXPIRE_HOURS: 24
+      ADMIN_EMAIL: "admin@test.com"
+      ADMIN_PASSWORD: "admin123456"
+      ADMIN_NAME: "System Admin"
+    depends_on:
+      users-db:
+        condition: service_healthy
+    networks: [ms-net]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  product-service:
+    build: ./product-service
+    platform: linux/amd64
+    container_name: product-service
+    ports:
+      - "8002:8000"
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres123@products-db:5432/products_db
+      JWT_SECRET: "ms-ecom-secret-2024-change-in-prod"
+      JWT_ALGORITHM: HS256
+    depends_on:
+      products-db:
+        condition: service_healthy
+    networks: [ms-net]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  order-service:
+    build: ./order-service
+    platform: linux/amd64
+    container_name: order-service
+    ports:
+      - "8003:8000"
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres123@orders-db:5432/orders_db
+      JWT_SECRET: "ms-ecom-secret-2024-change-in-prod"
+      JWT_ALGORITHM: HS256
+      RABBITMQ_URL: "amqp://guest:guest@rabbitmq:5672/"
+      PRODUCT_SERVICE_URL: "http://product-service:8000"
+      INVENTORY_SERVICE_URL: "http://inventory-service:8000"
+      USER_SERVICE_URL: "http://user-service:8000"
+      HTTP_TIMEOUT: 5
+    depends_on:
+      orders-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      product-service:
+        condition: service_healthy
+      inventory-service:
+        condition: service_healthy
+    networks: [ms-net]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  inventory-service:
+    build: ./inventory-service
+    platform: linux/amd64
+    container_name: inventory-service
+    ports:
+      - "8004:8000"
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres123@inventory-db:5432/inventory_db
+      JWT_SECRET: "ms-ecom-secret-2024-change-in-prod"
+      JWT_ALGORITHM: HS256
+      RABBITMQ_URL: "amqp://guest:guest@rabbitmq:5672/"
+    depends_on:
+      inventory-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks: [ms-net]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  notification-service:
+    build: ./notification-service
+    platform: linux/amd64
+    container_name: notification-service
+    environment:
+      RABBITMQ_URL: "amqp://guest:guest@rabbitmq:5672/"
+      LOG_LEVEL: INFO
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks: [ms-net]
+    restart: unless-stopped
+
+  # ── API Gateway ────────────────────────────────────────────────────────────
+  api-gateway:
+    image: nginx:1.25-alpine
+    platform: linux/amd64
+    container_name: api-gateway
+    ports:
+      - "80:80"
+    volumes:
+      - ./api-gateway/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - user-service
+      - product-service
+      - order-service
+      - inventory-service
+    networks: [ms-net]
+    restart: unless-stopped
+
+networks:
+  ms-net:
+    driver: bridge
+
+volumes:
+  users_db_data:
+  products_db_data:
+  orders_db_data:
+  inventory_db_data:
+  rabbitmq_data:
